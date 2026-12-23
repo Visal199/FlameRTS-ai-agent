@@ -8,10 +8,19 @@ passage. The agent can also build things from the documents: Word reports, Excel
 It uses a free model that runs on your own computer through [Ollama](https://ollama.com). There is no API key, no
 account and no cost per question, and your documents never leave the computer.
 
-**Windows:** double-click `start.cmd`. You need Python 3.12 or newer, Node 22 and PostgreSQL installed. The first start
+**Windows:** first install what it needs. Run these in PowerShell and skip the ones you already have:
+
+    winget install Python.Python.3.12
+    winget install OpenJS.NodeJS.LTS
+    winget install PostgreSQL.PostgreSQL.17
+
+Then choose **Code > Download ZIP** on GitHub, extract it, and double-click `start.cmd`. The first start
 installs Ollama if it is missing and downloads the model (about 5 GB together). After that it also works offline. Data
 is kept in `.data`; delete that folder only if you want to erase all accounts, documents and chats. After changing
 `frontend/src`, delete `frontend/dist` so the page is built again.
+
+**Share it with other people:** close the app and double-click `share.cmd`. It shows a public link and a sign-up code to
+send them. The link goes through Cloudflare to your computer, works while the window is open, and is new each time.
 
 **Docker:** install Ollama, then:
 

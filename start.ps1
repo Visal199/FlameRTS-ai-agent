@@ -1,6 +1,7 @@
 # Starts FlameRTS on this Windows computer with a free local model. No API key needed.
+# With -Share (share.cmd) it also makes a public link that other people can open.
 # The first run downloads about 5 GB. Everything the app stores is in the .data folder.
-param([int]$Port = 8000, [switch]$NoBrowser)
+param([int]$Port = 8000, [switch]$NoBrowser, [switch]$Share)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $data = Join-Path $root '.data'
@@ -23,8 +24,10 @@ function Get-Setting($name, $default) {
 }
 
 $pg = $null
+$tunnel = $null
 $dbDir = Join-Path $data 'db'
 try {
+    if ($Share -and (Test-Port $Port)) { throw "The app is already open. Press Ctrl+C in its window to stop it, then run share.cmd again." }
     if (Test-Port $Port) { throw "Port $Port is already in use. Is the app already open at http://localhost:$Port ? To use another port: .\start.cmd -Port 8080" }
 
     # ---- The model ----
@@ -120,6 +123,46 @@ try {
         if ($exists -ne '1') { & "$pgBin\createdb.exe" -h 127.0.0.1 -p $dbPort -U agent agent; Assert-Ok 'Creating the database' }
     }
 
+    # ---- A public link through Cloudflare, only with -Share ----
+    if ($Share) {
+        # Strangers may find the link, so new people always need a code.
+        $codeFile = Join-Path $data 'signup-code.txt'
+        $env:SIGNUP_CODE = Get-Setting 'SIGNUP_CODE' ''
+        if (-not $env:SIGNUP_CODE) {
+            $null = New-Item -ItemType Directory -Force $data
+            if (-not (Test-Path $codeFile)) { [IO.File]::WriteAllText($codeFile, [guid]::NewGuid().ToString('N').Substring(0, 10)) }
+            $env:SIGNUP_CODE = [IO.File]::ReadAllText($codeFile).Trim()
+        }
+        $cloudflared = Join-Path $data 'cloudflared.exe'
+        if (-not (Test-Path $cloudflared)) {
+            Write-Host 'Downloading Cloudflare Tunnel (about 60 MB, only once)...'
+            [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+            $new = Join-Path $data 'cloudflared-new.exe'
+            (New-Object Net.WebClient).DownloadFile('https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe', $new)
+            $signature = Get-AuthenticodeSignature $new
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O="?Cloudflare') {
+                Remove-Item $new; throw 'The Cloudflare download is not signed by Cloudflare, so it was deleted. Try again later.'
+            }
+            Move-Item $new $cloudflared
+        }
+        $tunnelLog = Join-Path $data 'tunnel.log'
+        # -NoNewWindow, so closing this window also closes the link.
+        $tunnel = Start-Process $cloudflared -PassThru -NoNewWindow -RedirectStandardError $tunnelLog -ArgumentList @(
+            'tunnel', '--no-autoupdate', '--url', "http://127.0.0.1:$Port")
+        $link = $null
+        foreach ($i in 1..40) {
+            Start-Sleep 1
+            $match = Select-String -Path $tunnelLog -Pattern 'https://[a-z0-9]+(-[a-z0-9]+)+\.trycloudflare\.com' | Select-Object -First 1
+            if ($match) { $link = $match.Matches[0].Value; break }
+            if ($tunnel.HasExited) { break }
+        }
+        if (-not $link) { throw "Cloudflare did not give a link. Check the internet connection and try again. Details: $tunnelLog" }
+        Write-Host "`n  Send people these two things:" -ForegroundColor Green
+        Write-Host "    Link:          $link" -ForegroundColor Green
+        Write-Host "    Sign-up code:  $env:SIGNUP_CODE" -ForegroundColor Green
+        Write-Host "  The link works until you close this window. Next time there is a new link."
+    }
+
     # ---- The app ----
     # Only this computer can reach the app, so anyone using it may create an account.
     $env:OPEN_SIGNUP = Get-Setting 'OPEN_SIGNUP' 'true'
@@ -129,10 +172,12 @@ try {
             foreach ($i in 1..60) { try { $null = Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 2; Start-Process "http://localhost:$port"; break } catch { Start-Sleep 1 } } }
     }
     Set-Location (Join-Path $root 'backend')
-    & $python -m uvicorn app.main:app --host 127.0.0.1 --port $Port
+    $quiet = @(); if ($Share) { $quiet = @('--no-access-log') }  # keeps the link in view
+    & $python -m uvicorn app.main:app --host 127.0.0.1 --port $Port @quiet
 } catch {
     Write-Host "`n$($_.Exception.Message)" -ForegroundColor Red
     exit 1
 } finally {
+    if ($tunnel -and -not $tunnel.HasExited) { Stop-Process -Id $tunnel.Id -Force -ErrorAction SilentlyContinue }
     if ($pg) { & $pg -D $dbDir -m fast stop | Out-Null }
 }
