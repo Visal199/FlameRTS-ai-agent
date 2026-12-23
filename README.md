@@ -14,7 +14,8 @@ account and no cost per question, and your documents never leave the computer.
     winget install OpenJS.NodeJS.LTS
     winget install PostgreSQL.PostgreSQL.17
 
-Then choose **Code > Download ZIP** on GitHub, extract it, and double-click `start.cmd`. The first start
+Then choose **Code > Download ZIP** on GitHub, extract it to a short folder such as `C:\FlameRTS` (Windows has trouble with
+very long folder names), and double-click `start.cmd`. The first start takes several minutes: it
 installs Ollama if it is missing and downloads the model (about 5 GB together). After that it also works offline. Data
 is kept in `.data`; delete that folder only if you want to erase all accounts, documents and chats. After changing
 `frontend/src`, delete `frontend/dist` so the page is built again.
